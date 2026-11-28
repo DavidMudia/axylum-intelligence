@@ -5,6 +5,7 @@ import { db } from "@backend/db";
 import { engineHealth } from "@backend/db/schema";
 import { authorizeOperator } from "@backend/lib/server/operator-auth";
 import { getIngestionStatus } from "@backend/market-data/store";
+import { getIngestionFreshness } from "@backend/market-data/freshness";
 
 export const dynamic = "force-dynamic";
 
@@ -46,11 +47,15 @@ export async function GET(request: Request) {
         headers: { "Cache-Control": "no-store" },
       });
     }
-    const [collector, engines, metrics] = await Promise.all([
+    const [collectorStatus, engines, metrics] = await Promise.all([
       getIngestionStatus("BTCUSDT"),
       db.select().from(engineHealth).orderBy(desc(engineHealth.updatedAt)),
       getRuntimeMetrics(),
     ]);
+    const staleAfterMs = Number(process.env.MARKET_STALE_AFTER_MS ?? 15_000);
+    const collector = collectorStatus
+      ? { ...collectorStatus, ...getIngestionFreshness(collectorStatus, staleAfterMs) }
+      : null;
     return Response.json({
       database: { state: "healthy" },
       collector,

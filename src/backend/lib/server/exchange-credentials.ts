@@ -19,6 +19,13 @@ export class ExchangeCredentialConfigurationError extends Error {
   }
 }
 
+export class ExchangeCredentialDecryptionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ExchangeCredentialDecryptionError";
+  }
+}
+
 function getEncryptionKey(): Buffer {
   const encoded = process.env.EXCHANGE_CREDENTIALS_ENCRYPTION_KEY;
   if (!encoded) {
@@ -53,19 +60,24 @@ export function encryptExchangeCredential(plaintext: string, context: string): E
 
 export function decryptExchangeCredential(encrypted: EncryptedCredential, context: string): string {
   if (encrypted.version !== EXCHANGE_CREDENTIALS_ENCRYPTION_VERSION) {
-    throw new Error(`Unsupported exchange credential encryption version: ${encrypted.version}`);
+    throw new ExchangeCredentialDecryptionError("Stored exchange credential uses an unsupported encryption version.");
   }
-  if (!context) throw new Error("Exchange credential decryption context must not be empty.");
+  if (!context) throw new ExchangeCredentialDecryptionError("Exchange credential decryption context must not be empty.");
   const nonce = Buffer.from(encrypted.nonce, "base64");
   const tag = Buffer.from(encrypted.tag, "base64");
   if (nonce.length !== NONCE_BYTES || tag.length !== 16) {
-    throw new Error("Stored exchange credential has invalid encryption metadata.");
+    throw new ExchangeCredentialDecryptionError("Stored exchange credential has invalid encryption metadata.");
   }
-  const decipher = createDecipheriv(CIPHER, getEncryptionKey(), nonce);
-  decipher.setAAD(Buffer.from(context, "utf8"));
-  decipher.setAuthTag(tag);
-  return Buffer.concat([
-    decipher.update(Buffer.from(encrypted.ciphertext, "base64")),
-    decipher.final(),
-  ]).toString("utf8");
+  const key = getEncryptionKey();
+  try {
+    const decipher = createDecipheriv(CIPHER, key, nonce);
+    decipher.setAAD(Buffer.from(context, "utf8"));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([
+      decipher.update(Buffer.from(encrypted.ciphertext, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+  } catch {
+    throw new ExchangeCredentialDecryptionError("Stored exchange credential could not be decrypted.");
+  }
 }

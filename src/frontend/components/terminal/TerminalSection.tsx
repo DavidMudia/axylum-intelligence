@@ -89,7 +89,19 @@ type AccessResponse = {
 };
 type HealthResponse = {
   database: { state: string; error?: string };
-  collector: { state: string; lastMessageAt: string | null; lastError: string | null; orderBookSequenceHealthy: boolean; reconnectCount: number } | null;
+  collector: {
+    state: string;
+    lastKnownState: string;
+    lastMessageAt: string | null;
+    lastEventAt: string | null;
+    lastError: string | null;
+    orderBookSequenceHealthy: boolean;
+    reconnectCount: number;
+    fresh: boolean;
+    running: boolean;
+    ageMs: number | null;
+    eventLagMs: number | null;
+  } | null;
   engines: Array<{ engine: string; state: string; lastCycleAt: string | null; lastError: string | null }>;
   metrics?: {
     process: { cpuPercentOfOneCore: number; rssBytes: number; heapUsedBytes: number };
@@ -97,6 +109,21 @@ type HealthResponse = {
     applicationFilesystem: { totalBytes: number; availableBytes: number; usedPercent: number | null };
     database: { sizeBytes: number };
   };
+};
+type SpotPricesResponse = {
+  source: string;
+  retrievedAt: string;
+  cacheAgeMs: number;
+  quotes: Array<{ symbol: string; price: string | null; status: string }>;
+};
+type MarketFreshness = {
+  state: string;
+  lastKnownState: string;
+  lastEventAt: string | null;
+  fresh: boolean;
+  running: boolean;
+  ageMs: number | null;
+  eventLagMs: number | null;
 };
 type RequestState = { market: MarketResponse | null; intelligence: IntelligenceResponse | null; strategies: StrategyResponse | null; paper: PaperResponse | null; risk: RiskConfig | null; health: HealthResponse | null };
 
@@ -134,6 +161,30 @@ export function TerminalSection({ section }: { section: Section }) {
   const [notice, setNotice] = useState("");
   const [access, setAccess] = useState<AccessResponse["entitlement"] | null>(null);
   const [accessError, setAccessError] = useState("");
+  const [spotPrices, setSpotPrices] = useState<SpotPricesResponse | null>(null);
+  const [spotPriceError, setSpotPriceError] = useState("");
+  const [marketFreshness, setMarketFreshness] = useState<MarketFreshness | null>(null);
+  const [marketStatusError, setMarketStatusError] = useState("");
+
+  const loadSpotPrices = useCallback(async () => {
+    try {
+      setSpotPrices(await getJson<SpotPricesResponse>("/api/market/prices"));
+      setSpotPriceError("");
+    } catch (reason) {
+      setSpotPrices(null);
+      setSpotPriceError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, []);
+
+  const loadMarketFreshness = useCallback(async () => {
+    try {
+      setMarketFreshness(await getJson<MarketFreshness>("/api/market/status?symbol=BTCUSDT"));
+      setMarketStatusError("");
+    } catch (reason) {
+      setMarketFreshness(null);
+      setMarketStatusError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -163,6 +214,24 @@ export function TerminalSection({ section }: { section: Section }) {
       window.clearInterval(timer);
     };
   }, [load]);
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => { void loadSpotPrices(); }, 0);
+    const timer = window.setInterval(() => { void loadSpotPrices(); }, 15_000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
+  }, [loadSpotPrices]);
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => { void loadMarketFreshness(); }, 0);
+    const timer = window.setInterval(() => { void loadMarketFreshness(); }, 15_000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
+  }, [loadMarketFreshness]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -215,8 +284,8 @@ export function TerminalSection({ section }: { section: Section }) {
 
   const saveRisk = () => riskDraft && void act("/api/risk", riskDraft);
   const title: Record<Section, { eyebrow: string; title: string; description: string }> = {
-    overview: { eyebrow: "Overview", title: "Axylum Intelligence Terminal", description: "Live BTCUSDT market data, calculated intelligence, autonomous paper trading and system health." },
-    markets: { eyebrow: "Markets", title: "BTCUSDT spot", description: "Observed Binance candles and indicators calculated from persisted closed-market data." },
+    overview: { eyebrow: "Overview", title: "Axylum Intelligence Terminal", description: "Binance Spot quotes, persisted candles, calculated intelligence, paper trading and system health." },
+    markets: { eyebrow: "Markets", title: "BTCUSDT Spot", description: "Live Binance Spot prices alongside persisted candles and indicators, with their freshness reported separately." },
     intelligence: { eyebrow: "Intelligence", title: "Market analysis and decisions", description: "Each observation is distinguished from calculated indicators and rule-based conclusions." },
     "strategy-lab": { eyebrow: "Strategy Lab", title: "Strategies and historical validation", description: "Transparent BTCUSDT rules evaluated against persisted candles with next-candle execution assumptions." },
     trading: { eyebrow: "Trading", title: "Autonomous paper account", description: "Simulated spot-only orders. No authenticated exchange trading or real-money execution is available." },
@@ -225,14 +294,13 @@ export function TerminalSection({ section }: { section: Section }) {
   const currentPrice = data.intelligence?.analysis.observed.close;
   const candles = data.market?.candles.filter((candle) => candle.isClosed) ?? [];
   const latest = candles[candles.length - 1];
-  const previous = candles[candles.length - 2];
-  const change = latest && previous ? (Number(latest.close) / Number(previous.close) - 1) * 100 : null;
   const summary = data.paper?.portfolio.summary;
   const engine = data.paper?.engine;
 
   return (
     <div className="space-y-5">
       <PageHeader eyebrow={title[section].eyebrow} title={title[section].title} description={title[section].description} />
+      {section !== "system" && <MarketFreshnessBanner collector={marketFreshness} error={marketStatusError} />}
       {error && <Panel tone="crimson" hover={false} className="p-4 text-[13px] text-fg">{error}</Panel>}
       {notice && <Panel hover={false} className="p-3 text-[12.5px] text-fg-2">{notice}</Panel>}
       {accessError && <Panel hover={false} className="border border-amber-400/20 bg-amber-400/5 p-3 text-[12px] text-fg-2">Plan permissions could not be loaded: {accessError}</Panel>}
@@ -240,8 +308,9 @@ export function TerminalSection({ section }: { section: Section }) {
 
       {section === "overview" && (
         <>
+          <SpotPricesPanel data={spotPrices} error={spotPriceError} />
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric label="BTCUSDT" value={currentPrice ? fmtPrice(currentPrice) : "—"} note={change === null ? "Latest closed candle" : `${change >= 0 ? "+" : ""}${change.toFixed(3)}% · last 1m`} />
+            <Metric label="Last stored BTCUSDT close" value={currentPrice ? fmtPrice(currentPrice) : "—"} note={latest ? `Closed candle opened ${fmtDateTime(latest.openTime)}` : "No closed candle stored"} />
             <Metric label="Market regime" value={data.intelligence?.analysis.regime.label ?? "—"} note={`Confidence ${fmtValue(data.intelligence?.analysis.confidence ? data.intelligence.analysis.confidence * 100 : null, 0)}%`} />
             <Metric label="Paper equity" value={summary ? fmtUsd(summary.equity) : "—"} note={`Realized ${summary ? fmtUsd(summary.realized) : "—"} · unrealized ${summary ? fmtUsd(summary.unrealized) : "—"}`} />
             <Metric label="Engine / collector" value={`${engine?.state ?? "offline"} / ${data.health?.collector?.state ?? "unknown"}`} note={`Database ${data.health?.database.state ?? "unknown"}`} />
@@ -255,6 +324,7 @@ export function TerminalSection({ section }: { section: Section }) {
 
       {section === "markets" && (
         <>
+          <SpotPricesPanel data={spotPrices} error={spotPriceError} />
           <MarketPanel candles={candles} analysis={data.intelligence?.analysis} large />
           <IndicatorGrid analysis={data.intelligence?.analysis} />
         </>
@@ -397,7 +467,7 @@ export function TerminalSection({ section }: { section: Section }) {
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <Metric label="PostgreSQL" value={data.health?.database.state ?? "unknown"} note={data.health?.database.error ?? "Connection readiness"} />
-            <Metric label="Binance collector" value={data.health?.collector?.state ?? "not reporting"} note={`Order book sequence ${data.health?.collector?.orderBookSequenceHealthy ? "healthy" : "not confirmed"}`} />
+            <Metric label="Binance collector" value={data.health?.collector?.state ?? marketFreshness?.state ?? "not reporting"} note={marketFreshness?.eventLagMs === null || marketFreshness?.eventLagMs === undefined ? "No recent market event" : `Last event ${Math.round(marketFreshness.eventLagMs / 1000)}s ago · ${marketFreshness.fresh ? "fresh" : "stale"}`} />
             <Metric label="Paper worker" value={engine?.state ?? "not reporting"} note={engine?.lastCycleAt ? `Last cycle ${fmtDateTime(engine.lastCycleAt)}` : "Separate process required"} />
             <Metric label="Web process CPU / RSS" value={`${fmtValue(data.health?.metrics?.process.cpuPercentOfOneCore)}% / ${fmtBytes(data.health?.metrics?.process.rssBytes)}`} note="Sampled process usage; CPU is relative to one core" />
             <Metric label="Host-reported memory" value={`${fmtBytes(data.health?.metrics?.host.freeMemoryBytes)} free`} note={`${fmtBytes(data.health?.metrics?.host.totalMemoryBytes)} total reported by the runtime`} />
@@ -409,7 +479,8 @@ export function TerminalSection({ section }: { section: Section }) {
             <div className="grid gap-3 px-5 pb-5 text-[12px] text-fg-2 sm:grid-cols-2">
               <Value label="Last message" value={data.health?.collector?.lastMessageAt ? fmtDateTime(data.health.collector.lastMessageAt) : "—"} />
               <Value label="Reconnect count" value={String(data.health?.collector?.reconnectCount ?? "—")} />
-              <Value label="WebSocket status" value={data.health?.collector?.state ?? "—"} />
+              <Value label="WebSocket status" value={marketFreshness?.lastKnownState ?? data.health?.collector?.lastKnownState ?? "—"} />
+              <Value label="Last market event" value={marketFreshness?.lastEventAt ? fmtDateTime(marketFreshness.lastEventAt) : "—"} />
               <Value label="Last collector error" value={data.health?.collector?.lastError ?? "None reported"} />
             </div>
           </Panel>
@@ -420,6 +491,56 @@ export function TerminalSection({ section }: { section: Section }) {
         </>
       )}
     </div>
+  );
+}
+
+function MarketFreshnessBanner({ collector, error }: { collector: MarketFreshness | null; error: string }) {
+  if (!collector) {
+    return (
+      <Panel hover={false} className="border border-amber-400/20 bg-amber-400/5 p-3 text-[11px] text-fg-2">
+        Market collector status is unavailable{error ? `: ${error}` : ""}. Persisted candle charts and indicators may be stale; verify the separate market-data worker.
+      </Panel>
+    );
+  }
+  if (collector.fresh) {
+    return (
+      <Panel hover={false} className="flex flex-wrap items-center justify-between gap-2 p-3 text-[11px] text-fg-2">
+        <span><Badge tone="emerald" dot>Fresh Binance Spot ingestion</Badge></span>
+        <span>Last event {collector.lastEventAt ? fmtDateTime(collector.lastEventAt) : "—"}</span>
+      </Panel>
+    );
+  }
+  const age = collector.eventLagMs === null ? "no market event recorded" : `last market event ${Math.round(collector.eventLagMs / 1000)} seconds ago`;
+  return (
+    <Panel tone="crimson" hover={false} className="p-3 text-[11px] text-fg">
+      Binance candle ingestion is stale ({age}). Live Spot quotes below are fetched directly from Binance; persisted candles, charts, indicators, and paper-engine inputs are not current.
+    </Panel>
+  );
+}
+
+function SpotPricesPanel({ data, error }: { data: SpotPricesResponse | null; error: string }) {
+  return (
+    <Panel hover={false}>
+      <PanelHeader
+        eyebrow="Live public market data · Binance Spot REST"
+        title="Current Spot prices"
+        action={data ? <span className="text-[10px] text-fg-4">Retrieved {fmtDateTime(data.retrievedAt)}{data.cacheAgeMs ? ` · cached ${Math.round(data.cacheAgeMs / 1000)}s` : ""}</span> : undefined}
+      />
+      {error && !data && <p role="status" className="px-5 pb-4 text-[11px] text-[#ec8696]">Live Spot prices are unavailable: {error}</p>}
+      <div className="grid gap-3 px-5 pb-4 sm:grid-cols-2">
+        {(data?.quotes ?? [{ symbol: "BTCUSDT", price: null, status: "unavailable" }, { symbol: "ETHUSDT", price: null, status: "unavailable" }]).map((quote) => {
+          const parsed = quote.price === null ? null : Number(quote.price);
+          const price = parsed !== null && Number.isFinite(parsed) ? fmtPrice(parsed) : "Unavailable";
+          return (
+            <div key={quote.symbol} className="rounded-md border hairline bg-white/[0.02] px-3 py-2.5">
+              <div className="eyebrow">{quote.symbol} · Spot</div>
+              <div className="num mt-1 text-[17px] font-medium text-fg">{price}</div>
+              <div className="mt-1 text-[10px] text-fg-4">Direct Binance public ticker · not the stored candle close</div>
+            </div>
+          );
+        })}
+      </div>
+    </Panel>
   );
 }
 
@@ -443,6 +564,9 @@ function MarketPanel({ candles, analysis, large = false }: { candles: Candle[]; 
         <div className="num text-[24px] font-medium text-fg">{latest ? fmtPrice(latest) : "—"}</div>
         <div className={`num text-[12px] ${delta !== null && delta < 0 ? "text-down" : "text-up"}`}>{delta === null ? "—" : `${delta >= 0 ? "+" : ""}${delta.toFixed(3)}%`}</div>
       </div>
+      <p className="px-5 pt-1 text-[10px] text-fg-4">
+        Stored closed-candle price{candles[candles.length - 1] ? ` · last candle opened ${fmtDateTime(candles[candles.length - 1].openTime)}` : ""} · not the live ticker quote
+      </p>
       <div className="px-3 pb-3 pt-2">
         {values.length > 1 ? <LineChart height={large ? 360 : 250} series={[{ data: values, color: "#5b8def", area: true, label: "BTCUSDT close" }]} yFormat={(value) => fmtPrice(value)} xLabels={(index) => `${index + 1}`} /> : <p className="px-2 py-12 text-center text-[12px] text-fg-3">Waiting for persisted candles.</p>}
       </div>

@@ -6,6 +6,7 @@ import {
   decryptExchangeCredential,
   encryptExchangeCredential,
   ExchangeCredentialConfigurationError,
+  ExchangeCredentialDecryptionError,
 } from "./exchange-credentials";
 
 test("exchange credentials are encrypted with an authenticated context", () => {
@@ -15,7 +16,10 @@ test("exchange credentials are encrypted with an authenticated context", () => {
     const encrypted = encryptExchangeCredential("sample-secret", "connection:123:api-secret");
     assert.notEqual(encrypted.ciphertext, "sample-secret");
     assert.equal(decryptExchangeCredential(encrypted, "connection:123:api-secret"), "sample-secret");
-    assert.throws(() => decryptExchangeCredential(encrypted, "connection:456:api-secret"));
+    assert.throws(
+      () => decryptExchangeCredential(encrypted, "connection:456:api-secret"),
+      ExchangeCredentialDecryptionError,
+    );
   } finally {
     if (previous === undefined) delete process.env.EXCHANGE_CREDENTIALS_ENCRYPTION_KEY;
     else process.env.EXCHANGE_CREDENTIALS_ENCRYPTION_KEY = previous;

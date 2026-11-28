@@ -16,6 +16,10 @@ import { withDatabaseConfiguration } from "@/lib/with-database-configuration";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export async function GET(request: Request) {
   return withDatabaseConfiguration(async () => {
     const user = await getSessionUser(request);
@@ -26,6 +30,7 @@ export async function GET(request: Request) {
       label: exchangeConnections.label,
       permissions: exchangeConnections.permissions,
       status: exchangeConnections.status,
+      lastSyncAt: exchangeConnections.lastSyncAt,
       createdAt: exchangeConnections.createdAt,
       updatedAt: exchangeConnections.updatedAt,
     }).from(exchangeConnections).where(and(
@@ -41,12 +46,14 @@ export async function POST(request: Request) {
     if (!isSameOriginRequest(request)) return Response.json({ error: "Cross-origin request rejected" }, { status: 403 });
     const user = await getSessionUser(request);
     if (!user) return Response.json({ error: "Sign-in required" }, { status: 401 });
-    let body: Record<string, unknown>;
+    let parsedBody: unknown;
     try {
-      body = await request.json() as Record<string, unknown>;
+      parsedBody = await request.json() as unknown;
     } catch {
       return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
     }
+    if (!isRecord(parsedBody)) return Response.json({ error: "Request body must be a JSON object" }, { status: 400 });
+    const body = parsedBody;
     if (body.action === "recheck") {
       if (typeof body.connectionId !== "string" ||
           !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.connectionId)) {
@@ -72,14 +79,23 @@ export async function POST(request: Request) {
           version: connection.encryptionVersion,
         }, `exchange:${connection.id}:api-secret`);
         await validateBinanceReadOnlyCredentials(apiKey, apiSecret);
-        await db.update(exchangeConnections).set({ status: "connected", updatedAt: new Date() })
-          .where(eq(exchangeConnections.id, connection.id));
-        return Response.json({ status: "connected" }, { headers: { "Cache-Control": "no-store" } });
+        const lastSyncAt = new Date();
+        await db.update(exchangeConnections).set({ status: "connected", lastSyncAt, updatedAt: lastSyncAt })
+          .where(and(
+            eq(exchangeConnections.id, connection.id),
+            eq(exchangeConnections.userId, user.id),
+            eq(exchangeConnections.exchange, "binance"),
+          ));
+        return Response.json({ status: "connected", lastSyncAt }, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         if (error instanceof BinanceConnectionError) {
-          await db.update(exchangeConnections).set({ status: "error", updatedAt: new Date() })
-            .where(eq(exchangeConnections.id, connection.id));
-          return Response.json({ error: error.message, status: "error" }, { status: error.status });
+          await db.update(exchangeConnections).set({ status: error.state, updatedAt: new Date() })
+            .where(and(
+              eq(exchangeConnections.id, connection.id),
+              eq(exchangeConnections.userId, user.id),
+              eq(exchangeConnections.exchange, "binance"),
+            ));
+          return Response.json({ error: error.message, status: error.state }, { status: error.status });
         }
         throw error;
       }
@@ -146,12 +162,14 @@ export async function POST(request: Request) {
         encryptionVersion: encryptedKey.version,
         permissions: "read_only",
         status: "connected",
+        lastSyncAt: new Date(),
       }).returning({
         id: exchangeConnections.id,
         exchange: exchangeConnections.exchange,
         label: exchangeConnections.label,
         permissions: exchangeConnections.permissions,
         status: exchangeConnections.status,
+        lastSyncAt: exchangeConnections.lastSyncAt,
       });
       return Response.json({ connection }, { status: 201, headers: { "Cache-Control": "no-store" } });
     } catch (error) {

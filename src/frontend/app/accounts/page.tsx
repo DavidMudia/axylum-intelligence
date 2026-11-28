@@ -11,8 +11,129 @@ type BinanceConnection = {
   label: string;
   permissions: string;
   status: string;
+  lastSyncAt?: string | null;
   createdAt?: string;
 };
+
+type BinancePortfolio = {
+  assets: Array<{
+    asset: string;
+    free: string;
+    locked: string;
+    total: string;
+    priceUsdt: string | null;
+    valueUsdt: string | null;
+    allocationPct: string | null;
+  }>;
+  totalValueUsdt: string | null;
+  pricedValueUsdt: string;
+  availableValueUsdt: string;
+  lockedValueUsdt: string;
+  valuationComplete: boolean;
+};
+
+type BinancePortfolioResult = {
+  portfolio: BinancePortfolio;
+  syncedAt: string;
+  pricing: {
+    source: string;
+    retrievedAt: string | null;
+    cacheAgeMs: number | null;
+    error: string | null;
+  };
+};
+
+function binanceStatusLabel(status: string) {
+  switch (status) {
+    case "connected": return "Verified";
+    case "saved": return "Saved · unverified";
+    case "authentication_failed": return "Authentication failed";
+    case "permissions_insufficient": return "Permissions insufficient";
+    case "temporarily_unavailable": return "Temporarily unavailable";
+    default: return status;
+  }
+}
+
+function binanceStatusTone(status: string): "emerald" | "amber" | "crimson" {
+  if (status === "connected") return "emerald";
+  if (status === "authentication_failed" || status === "permissions_insufficient") return "crimson";
+  return "amber";
+}
+
+function formatTokenAmount(value: string) {
+  const [whole, fraction] = value.split(".");
+  const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction ? `${groupedWhole}.${fraction}` : groupedWhole;
+}
+
+function formatUsdt(value: string | null) {
+  if (value === null) return "Unavailable";
+  return `${formatTokenAmount(value)} USDT`;
+}
+
+function BinancePortfolioView({ result }: { result: BinancePortfolioResult }) {
+  const { portfolio, pricing } = result;
+  return (
+    <div className="mt-3 border-t hairline pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-[11px] text-fg-3">
+          Spot account retrieved {new Date(result.syncedAt).toLocaleString()}
+          {pricing.retrievedAt ? ` · Spot prices retrieved ${new Date(pricing.retrievedAt).toLocaleString()}` : ""}
+        </div>
+        <Badge tone={portfolio.valuationComplete ? "emerald" : "amber"}>
+          {portfolio.valuationComplete ? "Valuation complete" : "Valuation partial"}
+        </Badge>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <div className="rounded-md border hairline bg-black/10 p-2.5">
+          <div className="eyebrow">Total Spot value</div>
+          <div className="num mt-1 text-[13px] text-fg">{portfolio.valuationComplete ? formatUsdt(portfolio.totalValueUsdt) : "Incomplete"}</div>
+          {!portfolio.valuationComplete && <div className="mt-1 text-[10px] text-fg-4">{formatUsdt(portfolio.pricedValueUsdt)} priced so far</div>}
+        </div>
+        <div className="rounded-md border hairline bg-black/10 p-2.5">
+          <div className="eyebrow">Available value{portfolio.valuationComplete ? "" : " · partial"}</div>
+          <div className="num mt-1 text-[13px] text-fg">{formatUsdt(portfolio.availableValueUsdt)}</div>
+        </div>
+        <div className="rounded-md border hairline bg-black/10 p-2.5">
+          <div className="eyebrow">Locked value{portfolio.valuationComplete ? "" : " · partial"}</div>
+          <div className="num mt-1 text-[13px] text-fg">{formatUsdt(portfolio.lockedValueUsdt)}</div>
+        </div>
+      </div>
+      {pricing.error && <p role="status" className="mt-3 text-[11px] text-[#e3bd78]">{pricing.error} Balances are real; valuations will update when Binance Spot prices are available.</p>}
+      {!pricing.error && !portfolio.valuationComplete && <p className="mt-3 text-[11px] text-fg-4">Assets without a direct USDT Spot pair remain visible and unpriced; Axylum does not estimate their value.</p>}
+      <div className="mt-3 max-h-80 overflow-auto rounded-md border hairline">
+        <table className="w-full min-w-[700px] text-left text-[10.5px]">
+          <thead className="sticky top-0 bg-[#131821] text-fg-4">
+            <tr>
+              <th className="px-2.5 py-2 font-medium">Asset</th>
+              <th className="px-2.5 py-2 text-right font-medium">Available</th>
+              <th className="px-2.5 py-2 text-right font-medium">Locked</th>
+              <th className="px-2.5 py-2 text-right font-medium">Total</th>
+              <th className="px-2.5 py-2 text-right font-medium">Price (USDT)</th>
+              <th className="px-2.5 py-2 text-right font-medium">Value (USDT)</th>
+              <th className="px-2.5 py-2 text-right font-medium">Allocation</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.05]">
+            {portfolio.assets.map((asset) => (
+              <tr key={asset.asset}>
+                <td className="px-2.5 py-2 font-medium text-fg">{asset.asset}</td>
+                <td className="num px-2.5 py-2 text-right text-fg-2">{formatTokenAmount(asset.free)}</td>
+                <td className="num px-2.5 py-2 text-right text-fg-2">{formatTokenAmount(asset.locked)}</td>
+                <td className="num px-2.5 py-2 text-right text-fg-2">{formatTokenAmount(asset.total)}</td>
+                <td className="num px-2.5 py-2 text-right text-fg-2">{asset.priceUsdt ? formatTokenAmount(asset.priceUsdt) : "Unavailable"}</td>
+                <td className="num px-2.5 py-2 text-right text-fg-2">{asset.valueUsdt ? formatTokenAmount(asset.valueUsdt) : "Unavailable"}</td>
+                <td className="num px-2.5 py-2 text-right text-fg-2">{asset.allocationPct === null ? "—" : `${asset.allocationPct}%`}</td>
+              </tr>
+            ))}
+            {portfolio.assets.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center text-fg-4">Binance returned no non-zero Spot balances.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[10px] text-fg-4">Binance Spot wallet only · totals are exact account quantities · USDT conversion uses direct Binance Spot pairs.</p>
+    </div>
+  );
+}
 
 type Mt5Account = {
   id: string;
@@ -38,6 +159,7 @@ type Mt5BridgeCredentials = {
 
 export default function AccountsPage() {
   const [connections, setConnections] = useState<BinanceConnection[]>([]);
+  const [portfolios, setPortfolios] = useState<Record<string, BinancePortfolioResult>>({});
   const [mt5Accounts, setMt5Accounts] = useState<Mt5Account[]>([]);
   const [mt5Bridges, setMt5Bridges] = useState<Mt5Bridge[]>([]);
   const [label, setLabel] = useState("");
@@ -51,6 +173,7 @@ export default function AccountsPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [portfolioBusyId, setPortfolioBusyId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -115,12 +238,13 @@ export default function AccountsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label, apiKey, apiSecret }),
       });
-      const body = await response.json() as { error?: string };
+      const body = await response.json() as { connection?: BinanceConnection; error?: string };
       if (!response.ok) throw new Error(body.error ?? "Unable to connect Binance");
       setApiKey("");
       setApiSecret("");
       setLabel("");
       await refreshAfterMutation("Binance connection was saved");
+      if (body.connection?.id) await loadBinancePortfolio(body.connection.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -136,6 +260,7 @@ export default function AccountsPage() {
       const response = await fetch(`/api/accounts/binance/${encodeURIComponent(id)}`, { method: "DELETE" });
       const body = await response.json() as { error?: string };
       if (!response.ok) throw new Error(body.error ?? "Unable to disconnect Binance");
+      setPortfolios((current) => Object.fromEntries(Object.entries(current).filter(([connectionId]) => connectionId !== id)));
       await refreshAfterMutation("Binance was disconnected");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -144,22 +269,32 @@ export default function AccountsPage() {
     }
   };
 
-  const recheckBinance = async (id: string) => {
-    setBusy(true);
+  const loadBinancePortfolio = async (id: string) => {
+    setPortfolioBusyId(id);
     setError("");
     try {
-      const response = await fetch("/api/accounts/binance", {
+      const response = await fetch("/api/accounts/binance/portfolio", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "recheck", connectionId: id }),
+        body: JSON.stringify({ connectionId: id }),
       });
-      const body = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? "Binance credential validation failed");
-      await refreshAfterMutation("Binance credentials were validated");
+      const body = await response.json() as BinancePortfolioResult & { error?: string; status?: string };
+      if (!response.ok) {
+        if (body.status) {
+          setConnections((current) => current.map((connection) =>
+            connection.id === id ? { ...connection, status: body.status! } : connection,
+          ));
+        }
+        throw new Error(body.error ?? "Binance verification and portfolio refresh failed");
+      }
+      setPortfolios((current) => ({ ...current, [id]: body }));
+      setConnections((current) => current.map((connection) =>
+        connection.id === id ? { ...connection, status: "connected", lastSyncAt: body.syncedAt } : connection,
+      ));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setBusy(false);
+      setPortfolioBusyId(null);
     }
   };
 
@@ -250,16 +385,24 @@ export default function AccountsPage() {
           <div className="space-y-2 px-5 pb-5">
             {connections.length === 0 && <p className="text-[12px] text-fg-3">No Binance API keys are connected.</p>}
             {connections.map((connection) => (
-              <div key={connection.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border hairline bg-white/[0.02] px-3 py-3">
-                <div>
-                  <div className="text-[12px] text-fg">{connection.label}</div>
-                  <div className="mt-1 text-[10px] text-fg-4">Trading and withdrawal permissions are disabled</div>
+              <div key={connection.id} className="rounded-lg border hairline bg-white/[0.02] px-3 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[12px] text-fg">{connection.label}</div>
+                    <div className="mt-1 text-[10px] text-fg-4">
+                      Read-only Spot access · no trading or withdrawal permissions
+                      {connection.lastSyncAt ? ` · Last account sync ${new Date(connection.lastSyncAt).toLocaleString()}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={binanceStatusTone(connection.status)} dot>{binanceStatusLabel(connection.status)}</Badge>
+                    <Button disabled={busy || portfolioBusyId !== null} onClick={() => void loadBinancePortfolio(connection.id)}>
+                      {portfolioBusyId === connection.id ? "Refreshing…" : "Verify / refresh"}
+                    </Button>
+                    <Button variant="danger" disabled={busy || portfolioBusyId !== null} onClick={() => void disconnectBinance(connection.id)}>Disconnect</Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Badge tone={connection.status === "connected" ? "emerald" : "amber"} dot>{connection.status}</Badge>
-                  <Button disabled={busy} onClick={() => void recheckBinance(connection.id)}>Recheck</Button>
-                  <Button variant="danger" disabled={busy} onClick={() => void disconnectBinance(connection.id)}>Disconnect</Button>
-                </div>
+                {portfolios[connection.id] && <BinancePortfolioView result={portfolios[connection.id]} />}
               </div>
             ))}
           </div>
@@ -273,7 +416,7 @@ export default function AccountsPage() {
             <label className="text-[11px] text-fg-3">Binance API secret
               <input required type="password" autoComplete="new-password" value={apiSecret} onChange={(event) => setApiSecret(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border hairline bg-black/30 px-3 text-[12px] text-fg outline-none focus:border-accent/40" />
             </label>
-            <p className="text-[10.5px] leading-relaxed text-fg-4">Use a dedicated read-only key with reading enabled and trading, withdrawal, and transfer permissions disabled. Credentials are encrypted server-side and never returned to the browser.</p>
+            <p className="text-[10.5px] leading-relaxed text-fg-4">Use a dedicated read-only key with reading enabled and trading, withdrawal, and transfer permissions disabled. Axylum verifies it with Binance Spot account data before saving. Credentials are encrypted server-side and never returned to the browser.</p>
             <Button type="submit" variant="primary" disabled={busy || !label.trim() || !apiKey || !apiSecret}>
               {busy ? "Validating…" : "Validate and connect"}
             </Button>

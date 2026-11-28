@@ -1,4 +1,5 @@
 import { getIngestionStatus } from "@backend/market-data/store";
+import { getIngestionFreshness } from "@backend/market-data/freshness";
 import { isResponse, marketSymbol } from "./request";
 
 const DEFAULT_STALE_AFTER_MS = 15_000;
@@ -13,16 +14,16 @@ export async function GET(request: Request) {
       symbol,
       provider: "binance-spot",
       state: "not_started",
+      lastKnownState: "not_started",
       running: false,
       fresh: false,
       ageMs: null,
+      eventLagMs: null,
+      lastMessageAt: null,
+      lastEventAt: null,
     });
   }
 
   const staleAfterMs = Number(process.env.MARKET_STALE_AFTER_MS ?? DEFAULT_STALE_AFTER_MS);
-  const ageMs = status.lastMessageAt ? Math.max(0, Date.now() - status.lastMessageAt.getTime()) : null;
-  const eventLagMs = status.lastEventAt ? Math.max(0, Date.now() - status.lastEventAt.getTime()) : null;
-  const fresh = ageMs !== null && Number.isFinite(staleAfterMs) && staleAfterMs > 0 && ageMs <= staleAfterMs;
-  const running = ["starting", "backfilling", "connecting", "connected", "streaming", "reconnecting"].includes(status.state);
-  return Response.json({ ...status, running, fresh, ageMs, eventLagMs, staleAfterMs });
+  return Response.json({ ...status, ...getIngestionFreshness(status, staleAfterMs) });
 }

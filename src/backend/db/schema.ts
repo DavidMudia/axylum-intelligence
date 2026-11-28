@@ -230,6 +230,7 @@ export const exchangeConnections = pgTable(
     encryptionVersion: integer("encryption_version").notNull().default(1),
     permissions: text("permissions").notNull().default("read_only"),
     status: text("status").notNull().default("pending"),
+    lastSyncAt: marketTimestamp("last_sync_at"),
     createdAt: marketTimestamp("created_at").notNull().defaultNow(),
     updatedAt: marketTimestamp("updated_at").notNull().defaultNow(),
   },
