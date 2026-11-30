@@ -29,6 +29,21 @@ function isDecimal(value: unknown): value is string {
   return typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value);
 }
 
+function parseSpotBalance(
+  value: unknown,
+): { valid: true; balance: BinanceSpotBalance } | { valid: false; invalidFields: string[] } {
+  if (!isRecord(value)) return { valid: false, invalidFields: ["entry"] };
+  const invalidFields: string[] = [];
+  if (typeof value.asset !== "string" || !/^[A-Z0-9]{1,20}$/.test(value.asset)) invalidFields.push("asset");
+  if (!isDecimal(value.free)) invalidFields.push("free");
+  if (!isDecimal(value.locked)) invalidFields.push("locked");
+  if (invalidFields.length > 0) return { valid: false, invalidFields };
+  if (typeof value.asset !== "string" || !isDecimal(value.free) || !isDecimal(value.locked)) {
+    return { valid: false, invalidFields: ["entry"] };
+  }
+  return { valid: true, balance: { asset: value.asset, free: value.free, locked: value.locked } };
+}
+
 async function getBinanceErrorCode(response: Response): Promise<number | null> {
   try {
     const body: unknown = await response.clone().json();
@@ -118,16 +133,11 @@ export async function validateBinanceReadOnlyCredentials(apiKey: string, apiSecr
     throw new BinanceConnectionError(502, "Binance returned an invalid Spot account response.");
   }
   const balances = accountResponse.balances.map((balance): BinanceSpotBalance => {
-    if (
-      !isRecord(balance) ||
-      typeof balance.asset !== "string" ||
-      !/^[A-Z0-9]{1,20}$/.test(balance.asset) ||
-      !isDecimal(balance.free) ||
-      !isDecimal(balance.locked)
-    ) {
-      throw new BinanceConnectionError(502, "Binance returned an invalid Spot balance.");
+    const parsed = parseSpotBalance(balance);
+    if (!parsed.valid) {
+      throw new BinanceConnectionError(502, `Binance returned an invalid Spot balance (${parsed.invalidFields.join(", ")}).`);
     }
-    return { asset: balance.asset, free: balance.free, locked: balance.locked };
+    return parsed.balance;
   });
   return { balances };
 }

@@ -135,3 +135,26 @@ test("an account-read rejection is not reported as a successful connection", asy
     globalThis.fetch = originalFetch;
   }
 });
+
+test("invalid Spot balance errors identify field names without exposing values", async () => {
+  const originalFetch = globalThis.fetch;
+  let callCount = 0;
+  globalThis.fetch = async () => {
+    callCount++;
+    return callCount === 1
+      ? Response.json(readOnlyPermissions())
+      : Response.json({ balances: [{ asset: "BTC", free: "invalid-private-value", locked: "0.00" }] });
+  };
+  try {
+    await assert.rejects(
+      validateBinanceReadOnlyCredentials("example-api-key", "example-api-secret"),
+      (error: unknown) => error instanceof BinanceConnectionError &&
+        error.status === 502 &&
+        error.message === "Binance returned an invalid Spot balance (free)." &&
+        !error.message.includes("invalid-private-value"),
+    );
+    assert.equal(callCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
