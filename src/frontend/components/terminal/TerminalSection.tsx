@@ -5,6 +5,7 @@ import Link from "next/link";
 import { LineChart } from "@/components/charts/LineChart";
 import { Badge, Button, PageHeader, Panel, PanelHeader } from "@/components/glass";
 import { fmtDateTime, fmtPrice, fmtUsd } from "@/lib/format";
+import { getConfigurableStrategyRules, type StrategySlug } from "@/lib/strategy-rules";
 
 type Section = "overview" | "markets" | "intelligence" | "strategy-lab" | "trading" | "system";
 type Candle = { openTime: string; close: string; baseVolume: string; quoteVolume: string; isClosed: boolean };
@@ -45,7 +46,7 @@ type Decision = {
   createdAt: string;
 };
 type IntelligenceResponse = { analysis: Analysis; decisions: Decision[] };
-type Strategy = { slug: string; name: string; description: string; version: number; active: boolean; rules: Record<string, number> };
+type Strategy = { slug: StrategySlug; name: string; description: string; version: number; active: boolean; rules: Record<string, number> };
 type StrategyResponse = { strategies: Strategy[]; backtests: Array<{ id: number; strategySlug: string; metrics: BacktestMetrics; createdAt: string }> };
 type BacktestMetrics = {
   inSample: { totalReturnPct: number; winRatePct: number; profitFactor: number | null; maxDrawdownPct: number; sharpeRatio: number; trades: number; averageProfit: number; averageLoss: number };
@@ -356,11 +357,11 @@ export function TerminalSection({ section }: { section: Section }) {
             <PanelHeader eyebrow="Active strategy catalog" title="Versioned, explicit rules" action={<Badge tone="blue">BTCUSDT · Spot · Long-only</Badge>} />
             <div className="divide-y divide-white/[0.06]">
               {data.strategies?.strategies.map((strategy) => (
-                <div key={strategy.slug} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div key={`${strategy.slug}-${strategy.version}`} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                   <div>
                     <div className="flex items-center gap-2 text-[13px] font-medium text-fg">{strategy.name}<Badge>v{strategy.version}</Badge></div>
                     <p className="mt-1 text-[12px] text-fg-3">{strategy.description}</p>
-                    <StrategyRuleEditor strategy={strategy} working={working} editable={Boolean(access?.features.strategy_builder)} onSave={(rules) => void act("/api/strategies", { action: "configure", slug: strategy.slug, rules })} />
+                    <StrategyRuleEditor strategy={strategy} working={working} editable={Boolean(access?.features.strategy_builder)} onSave={(rules) => void act("/api/strategies", { action: "configure", slug: strategy.slug, rules: getConfigurableStrategyRules(strategy.slug, rules) })} />
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge tone={strategy.active ? "emerald" : "neutral"}>{strategy.active ? "Active" : "Inactive"}</Badge>

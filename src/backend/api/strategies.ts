@@ -3,6 +3,7 @@ import { db } from "@backend/db";
 import { backtestRuns, userStrategies } from "@backend/db/schema";
 import { getCandles } from "@backend/market-data/store";
 import { runHistoricalBacktest } from "@backend/intelligence/backtest";
+import { configureStrategyRules } from "@backend/intelligence/strategy-configuration";
 import { getRiskConfig, PAPER_STARTING_BALANCE } from "@backend/intelligence/service";
 
 export const dynamic = "force-dynamic";
@@ -62,36 +63,19 @@ export async function POST(request: Request, ownerUserId: string) {
       eq(userStrategies.slug, body.slug),
     )).limit(1);
     if (!existing) return Response.json({ error: "Strategy not found" }, { status: 404 });
-    const permitted = existing.slug === "ema-trend"
-      ? { rsiMin: [20, 60], rsiMax: [40, 80], volumeRatioMin: [0.1, 5], stopAtr: [0.5, 4], targetAtr: [1, 8] }
-      : { rsiEntry: [10, 40], rsiExit: [55, 90], supportDistancePct: [0.1, 3], stopAtr: [0.5, 4], targetAtr: [1, 8] };
-    const submitted = body.rules as Record<string, unknown>;
-    const rules = { ...existing.rules };
-    for (const [key, range] of Object.entries(permitted)) {
-      if (!(key in submitted)) continue;
-      const value = Number(submitted[key]);
-      if (!Number.isFinite(value) || value < range[0] || value > range[1]) {
-        return Response.json({ error: `${key} must be between ${range[0]} and ${range[1]}` }, { status: 400 });
-      }
-      rules[key] = value;
-    }
-    if (Object.keys(submitted).some((key) => !(key in permitted))) {
-      return Response.json({ error: "One or more submitted rules are not configurable for this strategy" }, { status: 400 });
+    if (existing.slug !== "ema-trend" && existing.slug !== "rsi-reversal") {
+      return Response.json({ error: "Strategy is not configurable" }, { status: 400 });
     }
     const configRisk = await getRiskConfig(ownerUserId);
-    const minimumEntry = Number(rules.rsiMin ?? 40);
-    const maximumEntry = Number(rules.rsiMax ?? 68);
-    const oversold = Number(rules.rsiEntry ?? 30);
-    const exit = Number(rules.rsiExit ?? 68);
-    const stopMultiple = Number(rules.stopAtr ?? 1.5);
-    const targetMultiple = Number(rules.targetAtr ?? 3);
-    if ((existing.slug === "ema-trend" && minimumEntry >= maximumEntry) ||
-      (existing.slug === "rsi-reversal" && oversold >= exit) ||
-      targetMultiple / stopMultiple < configRisk.minRiskReward) {
-      return Response.json({ error: "Entry thresholds must be ordered correctly and target/stop multiples must meet the configured minimum risk/reward." }, { status: 400 });
-    }
+    const configured = configureStrategyRules(
+      existing.slug,
+      existing.rules,
+      body.rules as Record<string, unknown>,
+      configRisk.minRiskReward,
+    );
+    if ("error" in configured) return Response.json({ error: configured.error }, { status: 400 });
     const [strategy] = await db.update(userStrategies).set({
-      rules,
+      rules: configured.rules,
       version: existing.version + 1,
       updatedAt: new Date(),
     }).where(and(
