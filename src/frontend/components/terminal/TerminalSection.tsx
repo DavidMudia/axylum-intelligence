@@ -6,6 +6,7 @@ import { LineChart } from "@/components/charts/LineChart";
 import { Badge, Button, PageHeader, Panel, PanelHeader } from "@/components/glass";
 import { fmtDateTime, fmtPrice, fmtUsd } from "@/lib/format";
 import { getConfigurableStrategyRules, type StrategySlug } from "@/lib/strategy-rules";
+import { BacktestRunDetails, fetchPersistedBacktestRun, type PersistedBacktestRun } from "./BacktestRunDetails";
 
 type Section = "overview" | "markets" | "intelligence" | "strategy-lab" | "trading" | "system";
 type Candle = { openTime: string; close: string; baseVolume: string; quoteVolume: string; isClosed: boolean };
@@ -49,8 +50,8 @@ type IntelligenceResponse = { analysis: Analysis; decisions: Decision[] };
 type Strategy = { slug: StrategySlug; name: string; description: string; version: number; active: boolean; rules: Record<string, number> };
 type StrategyResponse = { strategies: Strategy[]; backtests: Array<{ id: number; strategySlug: string; metrics: BacktestMetrics; createdAt: string }> };
 type BacktestMetrics = {
-  inSample: { totalReturnPct: number; winRatePct: number; profitFactor: number | null; maxDrawdownPct: number; sharpeRatio: number; trades: number; averageProfit: number; averageLoss: number };
-  outOfSample: { totalReturnPct: number; winRatePct: number; profitFactor: number | null; maxDrawdownPct: number; sharpeRatio: number; trades: number };
+  inSample: { totalReturnPct: number; winRatePct: number; profitFactor: number | null; maxDrawdownPct: number; sharpeRatio: number; trades: number; averageProfit: number; averageLoss: number; fees: number; slippage: number };
+  outOfSample: { totalReturnPct: number; winRatePct: number; profitFactor: number | null; maxDrawdownPct: number; sharpeRatio: number; trades: number; averageProfit: number; averageLoss: number; fees: number; slippage: number };
   buyAndHold: { totalReturnPct: number };
   candles: number;
   assumptions: { feeRate: number; slippageRate: number };
@@ -158,6 +159,9 @@ export function TerminalSection({ section }: { section: Section }) {
   const [working, setWorking] = useState(false);
   const [riskDraft, setRiskDraft] = useState<RiskConfig | null>(null);
   const [backtest, setBacktest] = useState<BacktestResponse | null>(null);
+  const [selectedBacktest, setSelectedBacktest] = useState<PersistedBacktestRun | null>(null);
+  const [loadingBacktestId, setLoadingBacktestId] = useState<number | null>(null);
+  const [backtestDetailError, setBacktestDetailError] = useState("");
   const [selectedStrategy, setSelectedStrategy] = useState("ema-trend");
   const [notice, setNotice] = useState("");
   const [access, setAccess] = useState<AccessResponse["entitlement"] | null>(null);
@@ -283,6 +287,25 @@ export function TerminalSection({ section }: { section: Section }) {
     }
   };
 
+  const openHistoricalBacktest = async (runId: number) => {
+    setLoadingBacktestId(runId);
+    setBacktestDetailError("");
+    setSelectedBacktest(null);
+    try {
+      const run = await fetchPersistedBacktestRun(runId);
+      setSelectedBacktest(run);
+    } catch (reason) {
+      setBacktestDetailError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoadingBacktestId(null);
+    }
+  };
+
+  const closeHistoricalBacktest = () => {
+    setSelectedBacktest(null);
+    setBacktestDetailError("");
+  };
+
   const saveRisk = () => riskDraft && void act("/api/risk", riskDraft);
   const title: Record<Section, { eyebrow: string; title: string; description: string }> = {
     overview: { eyebrow: "Overview", title: "Axylum Intelligence Terminal", description: "Binance Spot quotes, persisted candles, calculated intelligence, paper trading and system health." },
@@ -384,12 +407,22 @@ export function TerminalSection({ section }: { section: Section }) {
               </div>
             } />
             {backtest && <BacktestSummary result={backtest.result} />}
+            {selectedBacktest && <BacktestRunDetails run={selectedBacktest} onClose={closeHistoricalBacktest} />}
+            {backtestDetailError && <p role="alert" className="px-5 pb-3 text-[12px] text-[#ec8696]">{backtestDetailError}</p>}
+            {loadingBacktestId !== null && <p role="status" className="px-5 pb-3 text-[12px] text-fg-3">Loading persisted backtest details…</p>}
             <div className="divide-y divide-white/[0.06]">
               {data.strategies?.backtests.map((run) => (
-                <div key={run.id} className="flex flex-wrap justify-between gap-2 px-5 py-3 text-[12px] text-fg-2">
+                <button
+                  type="button"
+                  key={run.id}
+                  disabled={loadingBacktestId !== null}
+                  onClick={() => void openHistoricalBacktest(run.id)}
+                  aria-label={`Open ${run.strategySlug} backtest from ${fmtDateTime(run.createdAt)}`}
+                  className="flex w-full flex-wrap justify-between gap-2 px-5 py-3 text-left text-[12px] text-fg-2 transition-colors hover:bg-white/[0.035] disabled:cursor-wait disabled:opacity-60"
+                >
                   <span>{run.strategySlug} · {fmtDateTime(run.createdAt)}</span>
                   <span>IS {fmtPct(run.metrics.inSample.totalReturnPct)} · OOS {fmtPct(run.metrics.outOfSample.totalReturnPct)} · {run.metrics.inSample.trades} trades</span>
-                </div>
+                </button>
               ))}
               {!data.strategies?.backtests.length && <p className="px-5 py-4 text-[12px] text-fg-3">No persisted backtests yet.</p>}
             </div>

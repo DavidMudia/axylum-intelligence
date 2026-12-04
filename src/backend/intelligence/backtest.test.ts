@@ -45,6 +45,8 @@ test("backtest reports separate out-of-sample, benchmark and execution assumptio
   assert.equal(result.metrics.assumptions.execution, "next_candle_open");
   assert.equal(result.metrics.assumptions.intrabarTieBreak, "stop_loss_first");
   assert.ok(Number.isFinite(result.metrics.inSample.totalReturnPct));
+  assert.equal(result.equityCurve[0].strategy, 100_000);
+  assert.equal(result.equityCurve[result.equityCurve.length - 1].time, result.toTime.getTime());
 });
 
 test("future candles do not alter in-sample backtest metrics", () => {

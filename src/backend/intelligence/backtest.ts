@@ -270,6 +270,8 @@ export function runHistoricalBacktest(
   });
   const maxCurvePoints = 500;
   const sampledCurve = curve.filter((_, index) => index % Math.max(1, Math.ceil(curve.length / maxCurvePoints)) === 0);
+  const finalCurvePoint = curve[curve.length - 1];
+  if (sampledCurve[sampledCurve.length - 1] !== finalCurvePoint) sampledCurve.push(finalCurvePoint);
   return {
     strategySlug: options.strategySlug,
     symbol: options.symbol,
