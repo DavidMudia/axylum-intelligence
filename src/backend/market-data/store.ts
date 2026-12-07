@@ -8,6 +8,7 @@ import {
   marketTrades,
 } from "@backend/db/schema";
 import type { MarketCandle, MarketTrade, OrderBookSnapshot, OrderBookUpdate } from "./types";
+import { parseCandleTimestamp } from "./timestamp";
 
 type MarketDataBatch = {
   candles: MarketCandle[];
@@ -88,7 +89,7 @@ export async function getLatestCandleTime(symbol: string, interval: string): Pro
 }
 
 export async function getEarliestCandleGap(symbol: string, interval: string, since: Date): Promise<Date | null> {
-  const result = await db.execute<{ first_missing_open_time: Date | null }>(sql`
+  const result = await db.execute<{ first_missing_open_time: Date | string | null }>(sql`
     SELECT min(open_time + interval '1 minute') AS first_missing_open_time
     FROM (
       SELECT open_time, lead(open_time) OVER (ORDER BY open_time) AS next_open_time
@@ -99,7 +100,7 @@ export async function getEarliestCandleGap(symbol: string, interval: string, sin
     ) candle_neighbors
     WHERE next_open_time > open_time + interval '1 minute'
   `);
-  return result.rows[0]?.first_missing_open_time ?? null;
+  return parseCandleTimestamp(result.rows[0]?.first_missing_open_time ?? null);
 }
 
 export async function getLatestCandle(symbol: string, interval: string) {
