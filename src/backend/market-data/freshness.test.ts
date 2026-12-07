@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getIngestionFreshness } from "./freshness";
+import { getCandleFreshness, getIngestionFreshness } from "./freshness";
 
 test("collector is only reported running when recent messages and market events exist", () => {
   const now = Date.now();
@@ -29,5 +29,21 @@ test("collector is only reported running when recent messages and market events 
     ageMs: 5_000,
     eventLagMs: 16_000,
     staleAfterMs: 15_000,
+  });
+});
+
+test("candle freshness follows the persisted candle update timestamp", () => {
+  const now = Date.now();
+  assert.deepEqual(getCandleFreshness(new Date(now - 5_000), 15_000, now), {
+    candleFresh: true,
+    candleAgeMs: 5_000,
+  });
+  assert.deepEqual(getCandleFreshness(new Date(now - 16_000), 15_000, now), {
+    candleFresh: false,
+    candleAgeMs: 16_000,
+  });
+  assert.deepEqual(getCandleFreshness(null, 15_000, now), {
+    candleFresh: false,
+    candleAgeMs: null,
   });
 });

@@ -87,6 +87,31 @@ export async function getLatestCandleTime(symbol: string, interval: string): Pro
   return row?.openTime ?? null;
 }
 
+export async function getEarliestCandleGap(symbol: string, interval: string, since: Date): Promise<Date | null> {
+  const result = await db.execute<{ first_missing_open_time: Date | null }>(sql`
+    SELECT min(open_time + interval '1 minute') AS first_missing_open_time
+    FROM (
+      SELECT open_time, lead(open_time) OVER (ORDER BY open_time) AS next_open_time
+      FROM market_candles
+      WHERE symbol = ${symbol}
+        AND interval = ${interval}
+        AND open_time >= ${since}
+    ) candle_neighbors
+    WHERE next_open_time > open_time + interval '1 minute'
+  `);
+  return result.rows[0]?.first_missing_open_time ?? null;
+}
+
+export async function getLatestCandle(symbol: string, interval: string) {
+  const [row] = await db
+    .select()
+    .from(marketCandles)
+    .where(and(eq(marketCandles.symbol, symbol), eq(marketCandles.interval, interval)))
+    .orderBy(desc(marketCandles.openTime))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function getCandles(symbol: string, interval: string, limit: number) {
   const rows = await db
     .select()

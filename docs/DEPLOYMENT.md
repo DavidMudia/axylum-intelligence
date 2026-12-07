@@ -89,6 +89,8 @@ Suggested starting VPS: 2+ vCPU, 4+ GB RAM and SSD storage sized for retained ca
 
 Vercel can host the Next.js web app and API routes, and Neon can host PostgreSQL. This supports Axylum account registration and sign-in, but Vercel does not run the continuous Binance collector or paper-trading worker. Run those workers on a separate always-on host before expecting live ingestion or autonomous paper trading.
 
+When signed in as an administrator, the Markets page offers a bounded REST backfill for stored 1-minute candles when data is stale. This repairs missing history but does **not** start or supervise the continuous collector. Keep `npm run market-data:worker` running under a persistent process supervisor on an always-on host; a browser refresh or one-time backfill is not a substitute.
+
 **Paystack is pending account setup and credential configuration.** Checkout is disabled until the required server-side values are present; no payment is initialized or recorded while unavailable. No live transaction or production webhook verification has been performed, and Paystack must not be treated as production-ready.
 
 1. Link the GitHub repository to a Vercel project. Keep the project root at the repository root and leave the Next.js output directory on **Automatic**.

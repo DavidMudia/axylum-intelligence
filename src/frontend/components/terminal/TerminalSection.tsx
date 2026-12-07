@@ -122,6 +122,11 @@ type MarketFreshness = {
   state: string;
   lastKnownState: string;
   lastEventAt: string | null;
+  latestCandleOpenTime: string | null;
+  latestCandleReceivedAt: string | null;
+  candleFresh: boolean;
+  candleAgeMs: number | null;
+  canBackfill: boolean;
   fresh: boolean;
   running: boolean;
   ageMs: number | null;
@@ -170,6 +175,9 @@ export function TerminalSection({ section }: { section: Section }) {
   const [spotPriceError, setSpotPriceError] = useState("");
   const [marketFreshness, setMarketFreshness] = useState<MarketFreshness | null>(null);
   const [marketStatusError, setMarketStatusError] = useState("");
+  const [marketBackfillBusy, setMarketBackfillBusy] = useState(false);
+  const [marketBackfillMessage, setMarketBackfillMessage] = useState("");
+  const [marketBackfillError, setMarketBackfillError] = useState("");
 
   const loadSpotPrices = useCallback(async () => {
     try {
@@ -210,6 +218,31 @@ export function TerminalSection({ section }: { section: Section }) {
       setLoading(false);
     }
   }, []);
+
+  const backfillMarketCandles = async () => {
+    setMarketBackfillBusy(true);
+    setMarketBackfillMessage("");
+    setMarketBackfillError("");
+    try {
+      const response = await fetch("/api/market/backfill", { method: "POST" });
+      const result = await response.json() as {
+        candleCount?: number;
+        latestPersistedCandleOpenTime?: string | null;
+        error?: string;
+      };
+      if (!response.ok) throw new Error(result.error ?? `Request failed (${response.status})`);
+      setMarketBackfillMessage(
+        `Backfill saved ${result.candleCount ?? 0} Binance candle updates${result.latestPersistedCandleOpenTime
+          ? `; latest persisted candle opened ${fmtDateTime(result.latestPersistedCandleOpenTime)} UTC`
+          : ""}. This does not start the continuous collector.`,
+      );
+      await Promise.all([load(), loadMarketFreshness()]);
+    } catch (reason) {
+      setMarketBackfillError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setMarketBackfillBusy(false);
+    }
+  };
 
   useEffect(() => {
     const initial = window.setTimeout(() => { void load(); }, 0);
@@ -324,7 +357,16 @@ export function TerminalSection({ section }: { section: Section }) {
   return (
     <div className="space-y-5">
       <PageHeader eyebrow={title[section].eyebrow} title={title[section].title} description={title[section].description} />
-      {section !== "system" && <MarketFreshnessBanner collector={marketFreshness} error={marketStatusError} />}
+      {section !== "system" && (
+        <MarketFreshnessBanner
+          collector={marketFreshness}
+          error={marketStatusError}
+          backfillBusy={marketBackfillBusy}
+          backfillMessage={marketBackfillMessage}
+          backfillError={marketBackfillError}
+          onBackfill={() => void backfillMarketCandles()}
+        />
+      )}
       {error && <Panel tone="crimson" hover={false} className="p-4 text-[13px] text-fg">{error}</Panel>}
       {notice && <Panel hover={false} className="p-3 text-[12.5px] text-fg-2">{notice}</Panel>}
       {accessError && <Panel hover={false} className="border border-amber-400/20 bg-amber-400/5 p-3 text-[12px] text-fg-2">Plan permissions could not be loaded: {accessError}</Panel>}
@@ -528,7 +570,21 @@ export function TerminalSection({ section }: { section: Section }) {
   );
 }
 
-function MarketFreshnessBanner({ collector, error }: { collector: MarketFreshness | null; error: string }) {
+function MarketFreshnessBanner({
+  collector,
+  error,
+  backfillBusy,
+  backfillMessage,
+  backfillError,
+  onBackfill,
+}: {
+  collector: MarketFreshness | null;
+  error: string;
+  backfillBusy: boolean;
+  backfillMessage: string;
+  backfillError: string;
+  onBackfill: () => void;
+}) {
   if (!collector) {
     return (
       <Panel hover={false} className="border border-amber-400/20 bg-amber-400/5 p-3 text-[11px] text-fg-2">
@@ -536,18 +592,37 @@ function MarketFreshnessBanner({ collector, error }: { collector: MarketFreshnes
       </Panel>
     );
   }
-  if (collector.fresh) {
+  if (collector.running && collector.fresh && collector.candleFresh) {
     return (
       <Panel hover={false} className="flex flex-wrap items-center justify-between gap-2 p-3 text-[11px] text-fg-2">
         <span><Badge tone="emerald" dot>Fresh Binance Spot ingestion</Badge></span>
-        <span>Last event {collector.lastEventAt ? fmtDateTime(collector.lastEventAt) : "—"}</span>
+        <span>Latest persisted candle opened {collector.latestCandleOpenTime ? `${fmtDateTime(collector.latestCandleOpenTime)} UTC` : "—"}</span>
       </Panel>
     );
   }
-  const age = collector.eventLagMs === null ? "no market event recorded" : `last market event ${Math.round(collector.eventLagMs / 1000)} seconds ago`;
+  const age = collector.candleAgeMs === null
+    ? "no persisted candle recorded"
+    : `latest persisted candle was updated ${Math.round(collector.candleAgeMs / 1000)} seconds ago`;
+  const lastEvent = collector.eventLagMs === null
+    ? "no market event recorded"
+    : `last market event ${Math.round(collector.eventLagMs / 1000)} seconds ago`;
   return (
-    <Panel tone="crimson" hover={false} className="p-3 text-[11px] text-fg">
-      Binance candle ingestion is stale ({age}). Live Spot quotes below are fetched directly from Binance; persisted candles, charts, indicators, and paper-engine inputs are not current.
+    <Panel tone="crimson" hover={false} className="space-y-2 p-3 text-[11px] text-fg">
+      <p>
+        Binance candle ingestion is not current ({age}; {lastEvent}; last collector state {collector.lastKnownState}).
+        {collector.latestCandleOpenTime ? ` Latest stored candle opened ${fmtDateTime(collector.latestCandleOpenTime)} UTC.` : ""}
+        {" "}Live Spot quotes below are fetched directly from Binance and do not confirm persisted candle updates.
+      </p>
+      {collector.canBackfill && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button disabled={backfillBusy} onClick={onBackfill}>
+            {backfillBusy ? "Backfilling…" : "Backfill stored candles"}
+          </Button>
+          <span className="text-fg-3">One-time REST catch-up only; this does not restart the continuous collector.</span>
+        </div>
+      )}
+      {backfillMessage && <p role="status" className="text-fg-2">{backfillMessage}</p>}
+      {backfillError && <p role="alert" className="text-[#ec8696]">Candle backfill failed: {backfillError}</p>}
     </Panel>
   );
 }

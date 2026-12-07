@@ -22,3 +22,11 @@ export function getIngestionFreshness(status: IngestionStatusLike, staleAfterMs:
     staleAfterMs,
   };
 }
+
+export function getCandleFreshness(receivedAt: Date | null, staleAfterMs: number, now = Date.now()) {
+  const candleAgeMs = receivedAt ? Math.max(0, now - receivedAt.getTime()) : null;
+  const candleFresh = candleAgeMs !== null &&
+    Number.isFinite(staleAfterMs) && staleAfterMs > 0 &&
+    candleAgeMs <= staleAfterMs;
+  return { candleFresh, candleAgeMs };
+}
